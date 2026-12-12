@@ -1,0 +1,13 @@
+# 不拷进镜像的东西（越大越慢，而且有些不该进镜像）
+.venv/
+__pycache__/
+*.pyc
+.git/
+.gitignore
+.vscode/
+.env
+data/
+docs/
+tools/
+Dockerfile
+.dockerignore

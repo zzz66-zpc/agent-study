@@ -128,6 +128,63 @@ Copy-Item .env.example .env
 
 环境变量：复制 `.env.example` 为 `.env`（可选，不复制也能用缺省值）。
 
+## 任务二：后端服务（FastAPI + SSE + SQLite + Docker）
+
+### 本地运行
+
+```powershell
+# 启动服务（改代码会自动重启）
+.venv\Scripts\python.exe -m uvicorn app:app --reload
+```
+
+打开 <http://127.0.0.1:8000/docs> 可以直接点着测所有接口。
+
+### 接口一览（12 个）
+
+| 接口 | 方法 | 说明 |
+|---|---|---|
+| `/hello` | GET | 最小接口 |
+| `/greet/{name}` | GET | 路径参数 |
+| `/search?q=&limit=` | GET | 查询参数 |
+| `/bmi` | POST | 请求体 + Pydantic 校验（不落库） |
+| `/bmi/save` | POST | 算完存进 SQLite，返回带 id 的记录 |
+| `/records?limit=20` | GET | 最近的记录列表 |
+| `/records/{id}` | GET | 单条记录（不存在返回 404） |
+| `/records/{id}` | DELETE | 删除记录（不存在返回 404） |
+| `/health` | GET | 健康检查（含记录条数） |
+| `/error-demo/{code}` | GET | 统一错误响应演示 |
+| `/stream` | GET | **SSE 流式输出**（`text/event-stream`） |
+| `/stream-page` | GET | 一个最小网页，实时显示流式效果 |
+
+### 数据库
+
+- 用标准库 `sqlite3`，文件放在 `data/app.db`（首次启动自动建表）
+- `data/` 已在 `.gitignore` 和 `.dockerignore` 里，不进仓库也不进镜像
+- 记录表 `bmi_records`：`id / height / weight / bmi / label / created_at`
+
+### Docker
+
+```powershell
+# ① 构建镜像
+docker build -t agent-api:v1 .
+
+# ② 启动容器（把宿主机 data 目录挂进去 → 数据持久化）
+docker run -d --name agent-api -p 8020:8000 -v "${PWD}\data:/app/data" agent-api:v1
+
+# ③ 访问
+curl.exe http://127.0.0.1:8020/health
+# 或浏览器打开 http://127.0.0.1:8020/docs
+
+# ④ 看日志（带请求 ID）
+docker logs -f agent-api
+
+# ⑤ 停止 / 删除
+docker stop agent-api
+docker rm -f agent-api
+```
+
+**验证数据持久化**：存几条记录 → `docker rm -f agent-api` → 重新 `docker run` → `GET /records` 数据仍在。
+
 ## 学习记录
 
 | 材料 | 位置 |

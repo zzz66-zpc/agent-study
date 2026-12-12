@@ -7,3 +7,11 @@ __pycache__/
 # 学习记录（含个人信息，只上传作业系统，不进公开仓库）
 docs/task01-env_学习记录.pdf
 docs/task01-env_学习记录.docx
+docs/task02-api_学习记录.pdf
+docs/task02-api_学习记录.docx
+
+# 数据库文件（运行时生成，靠数据卷持久化，不进仓库）
+data/
+*.db
+*.db-journal
+*.sqlite3

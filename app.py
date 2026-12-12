@@ -3,10 +3,47 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 import asyncio
+import logging
+import sys
+import uuid
+from contextlib import asynccontextmanager
 
+import db
 from bmi import BMI
 
-app = FastAPI(title="Agent 方向 · 任务二", version="0.4.0")
+# ---------- 日志：写到 stdout，带时间/级别/请求编号 ----------
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+    stream=sys.stdout,
+)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logger = logging.getLogger("app")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """服务启动时建表，关闭时打印一行"""
+    db.init_db()
+    logger.info("数据库就绪：%s", db.DB_PATH)
+    yield
+    logger.info("服务关闭")
+
+
+app = FastAPI(title="Agent 方向 · 任务二", version="0.5.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def add_request_id(request, call_next):
+    """给每个请求一个编号，前后日志用同一个编号串起来"""
+    rid = uuid.uuid4().hex[:8]
+    logger.info("[%s] → %s %s", rid, request.method, request.url.path)
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = rid
+    logger.info("[%s] ← %s", rid, response.status_code)
+    return response
+
 
 
 # ---------- ① 无参数 ----------
@@ -41,10 +78,60 @@ async def calc_bmi_api(req: BMIRequest) -> dict[str, object]:
     return {"bmi": round(person.value(), 2), "label": label, "tip": tip}
 
 
+# ---------- ④b 数据库 CRUD（SQLite）----------
+class BmiRecord(BaseModel):
+    """一条记录的返回形状"""
+
+    id: int
+    height: float
+    weight: float
+    bmi: float
+    label: str
+    created_at: str
+
+
+@app.post("/bmi/save", response_model=BmiRecord)
+async def save_bmi(req: BMIRequest) -> BmiRecord:
+    """算完顺便存进数据库，返回带 id 的完整记录（Create）"""
+    person = BMI(req.height, req.weight)
+    label, _tip = person.judge()
+    value = round(person.value(), 2)
+    new_id = db.add_record(req.height, req.weight, value, label)
+    record = db.get_record(new_id)
+    if record is None:                       # 理论上不会发生
+        raise HTTPException(status_code=500, detail="保存后读取失败")
+    return BmiRecord(**record)
+
+
+@app.get("/records")
+async def list_records(limit: int = 20) -> dict[str, object]:
+    """最近的记录列表（Read）"""
+    items = db.list_records(limit)
+    return {"count": len(items), "total": db.count_records(), "items": items}
+
+
+@app.get("/records/{record_id}", response_model=BmiRecord)
+async def get_one_record(record_id: int) -> BmiRecord:
+    """按 id 取一条（Read）；不存在就 404（统一错误）"""
+    record = db.get_record(record_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"记录 {record_id} 不存在")
+    return BmiRecord(**record)
+
+
+@app.delete("/records/{record_id}")
+async def delete_one_record(record_id: int) -> dict[str, object]:
+    """按 id 删除（Delete）；没删到就 404"""
+    ok = db.delete_record(record_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"记录 {record_id} 不存在")
+    return {"deleted": record_id, "remaining": db.count_records()}
+
+
 # ---------- ⑤ 健康检查（Docker 用）----------
 @app.get("/health")
 async def health() -> dict[str, object]:
-    return {"status": "ok", "version": app.version}
+    return {"status": "ok", "version": app.version, "records": db.count_records()}
 
 
 # ---------- ⑥ 统一错误响应 ----------
